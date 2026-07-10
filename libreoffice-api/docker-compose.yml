@@ -1,0 +1,87 @@
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    restart: always
+    command: >
+      sh -c "redis-server
+      --appendonly yes
+      --save 60 1
+      --loglevel warning
+      --requirepass \"$${REDIS_PASSWORD:-change-this-redis-password}\""
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-change-this-redis-password}", "PING"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - app-network
+
+  libreoffice-api:
+    build: .
+    container_name: libreoffice-api
+    restart: always
+    environment:
+      - PORT=3000
+      - API_KEY=${API_KEY:-change-this-to-a-secure-key}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-https://pdfghar.in,https://www.pdfghar.in,http://localhost:8080}
+      - PYTHON_API_URL=http://python-api:3001
+      - REDIS_URL=redis://:${REDIS_PASSWORD:-change-this-redis-password}@redis:6379/0
+    volumes:
+      - /tmp/lo-uploads:/tmp/uploads
+      - /tmp/lo-outputs:/tmp/outputs
+    depends_on:
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+          cpus: '1.5'
+    networks:
+      - app-network
+
+  python-api:
+    build: ./python-service
+    container_name: python-api
+    restart: always
+    environment:
+      - FLASK_ENV=production
+    volumes:
+      - /tmp/python-uploads:/tmp/python-uploads
+      - /tmp/python-outputs:/tmp/python-outputs
+    deploy:
+      resources:
+        limits:
+          memory: 1024M
+          cpus: '1.0'
+    networks:
+      - app-network
+
+  nginx:
+    image: nginx:alpine
+    container_name: nginx-proxy
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    depends_on:
+      libreoffice-api:
+        condition: service_started
+      python-api:
+        condition: service_started
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  redis-data:
+
